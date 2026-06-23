@@ -3,7 +3,7 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <iomanip>
-#include <omp.h>
+// #include <omp.h>  // OpenMP disabled (serenedb patch)
 #include <random>
 
 #include "superkmeans/common.h"
@@ -129,7 +129,7 @@ class SuperKMeans {
         if (config.sampling_fraction > 1.0) {
             throw std::invalid_argument("sampling_fraction must be <= 1.0");
         }
-        n_threads = (config.n_threads == 0) ? omp_get_max_threads() : config.n_threads;
+        n_threads = (config.n_threads == 0) ? 1 /*omp disabled*/ : config.n_threads;
         g_n_threads = n_threads;
         pruner = std::make_unique<pruner_t>(dimensionality, PRUNER_INITIAL_THRESHOLD, config.seed);
 
@@ -732,10 +732,10 @@ class SuperKMeans {
         const size_t n_clusters
     ) {
         SKM_PROFILE_SCOPE("update_centroids");
-#pragma omp parallel if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel if (n_threads > 1) num_threads(n_threads)
         {
             uint32_t nt = n_threads;
-            uint32_t rank = omp_get_thread_num();
+            uint32_t rank = 0 /*omp disabled*/;
             // This thread is taking care of centroids c0:c1
             size_t c0 = (n_clusters * rank) / nt;
             size_t c1 = (n_clusters * (rank + 1)) / nt;
@@ -937,7 +937,7 @@ class SuperKMeans {
         SKM_PROFILE_SCOPE("consolidate");
         {
             SKM_PROFILE_SCOPE("consolidate/splitting");
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
             for (size_t i = 0; i < n_clusters; ++i) {
                 auto horizontal_centroids_p = horizontal_centroids.get() + i * d;
                 if (cluster_sizes[i] == 0) {
@@ -990,7 +990,7 @@ class SuperKMeans {
         Eigen::Map<const MatrixR> new_mat(horizontal_centroids.get(), n_clusters, d);
         Eigen::Map<const MatrixR> prev_mat(prev_centroids.get(), n_clusters, d);
         float total_shift = 0.0f;
-#pragma omp parallel for reduction(+ : total_shift) if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for reduction(+ : total_shift) if (n_threads > 1) num_threads(n_threads)
         for (size_t i = 0; i < n_clusters; ++i) {
             total_shift += (new_mat.row(i) - prev_mat.row(i)).squaredNorm();
         }
@@ -1356,7 +1356,7 @@ class SuperKMeans {
      */
     void PostprocessCentroids(const size_t n_clusters) {
         auto horizontal_centroids_p = horizontal_centroids.get();
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
         for (size_t i = 0; i < n_clusters; ++i) {
             auto horizontal_centroids_p_i = horizontal_centroids_p + i * d;
             float sum = 0.0f;
@@ -1408,7 +1408,7 @@ class SuperKMeans {
             if (rotate) {
                 samples_tmp.reserve(n_samples * d);
                 // Need intermediate buffer: sample first, then rotate
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
                 for (size_t i = 0; i < n_samples; ++i) {
                     memcpy(
                         static_cast<void*>(samples_tmp.data() + i * d),
@@ -1419,7 +1419,7 @@ class SuperKMeans {
                 src_data = samples_tmp.data();
             } else {
                 // No rotation: copy directly into output buffer
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
                 for (size_t i = 0; i < n_samples; ++i) {
                     memcpy(
                         static_cast<void*>(out + i * d),

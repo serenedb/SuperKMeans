@@ -690,7 +690,7 @@ class HierarchicalSuperKMeans : public SuperKMeans<q, alpha> {
         const size_t* SKM_RESTRICT mesocluster_indices
     ) {
         SKM_PROFILE_SCOPE("compact_mesocluster");
-#pragma omp parallel for if (this->n_threads > 1) num_threads(this->n_threads)
+// #pragma omp parallel for if (this->n_threads > 1) num_threads(this->n_threads)
         for (size_t j = 0; j < mesocluster_size; ++j) {
             size_t i = mesocluster_indices[j];
             this->data_norms[j] = immutable_data_norms[i];

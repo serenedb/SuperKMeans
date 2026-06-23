@@ -4,8 +4,16 @@
 #include <cstdint>
 #include <cstdio>
 
+#include <Eigen/Dense>
+
+// serenedb patch: self-contained sgemm_ backed by Eigen instead of linking an
+// external BLAS. Implements the standard column-major single-precision BLAS
+// GEMM contract: C := alpha * op(A) * op(B) + beta * C, where op(X) = X when
+// transX is 'N'/'n' and X^T otherwise; A/B/C are column-major with leading
+// dimensions lda/ldb/ldc. Every SuperKMeans sgemm_ call site uses this exact
+// signature, so they keep working unchanged.
 extern "C" {
-int sgemm_(
+inline int sgemm_(
     const char* transa,
     const char* transb,
     int* m,
@@ -19,7 +27,44 @@ int sgemm_(
     float* beta,
     float* c,
     int* ldc
-);
+) {
+    const Eigen::Index M = *m;
+    const Eigen::Index N = *n;
+    const Eigen::Index K = *k;
+    const float al = *alpha;
+    const float be = *beta;
+    const bool ta = !(*transa == 'N' || *transa == 'n');
+    const bool tb = !(*transb == 'N' || *transb == 'n');
+
+    using ColMat =
+        Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
+    using CMap = Eigen::Map<const ColMat, 0, Eigen::OuterStride<>>;
+    using OMap = Eigen::Map<ColMat, 0, Eigen::OuterStride<>>;
+
+    // op(A) is M x K; A is stored column-major as (ta ? K x M : M x K).
+    CMap A(a, ta ? K : M, ta ? M : K, Eigen::OuterStride<>(*lda));
+    CMap B(b, tb ? N : K, tb ? K : N, Eigen::OuterStride<>(*ldb));
+    OMap C(c, M, N, Eigen::OuterStride<>(*ldc));
+
+    auto gemm = [&](auto&& opA, auto&& opB) {
+        if (be == 0.0f) {
+            C.noalias() = al * (opA * opB);
+        } else {
+            C *= be;
+            C.noalias() += al * (opA * opB);
+        }
+    };
+    if (ta && tb) {
+        gemm(A.transpose(), B.transpose());
+    } else if (ta) {
+        gemm(A.transpose(), B);
+    } else if (tb) {
+        gemm(A, B.transpose());
+    } else {
+        gemm(A, B);
+    }
+    return 0;
+}
 }
 
 #define SKMEANS_ENSURE_POSITIVE(x)                                                                 \

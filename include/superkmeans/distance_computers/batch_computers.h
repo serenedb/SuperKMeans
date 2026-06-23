@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
-#include <omp.h>
+// #include <omp.h>  // OpenMP disabled (serenedb patch)
 
 #include "superkmeans/common.h"
 #include "superkmeans/distance_computers/base_computers.h"
@@ -131,7 +131,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
 #if defined(__APPLE__)
                 // AMX (used with Apple Accelerate) benefits from a different strategy for
                 // parallelization
-#pragma omp parallel for num_threads(g_n_threads) schedule(static)
+// #pragma omp parallel for num_threads(g_n_threads) schedule(static)
                 for (size_t r = 0; r < batch_n_x; r += MINI_BATCH_SIZE) {
                     auto mini_batch_n_x = std::min(MINI_BATCH_SIZE, batch_n_x - r);
                     BlasMatrixMultiplication(
@@ -150,7 +150,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                 );
 #endif
                 Eigen::Map<MatrixR> distances_matrix(tmp_distances_buf, batch_n_x, batch_n_y);
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
                 for (size_t r = 0; r < batch_n_x; ++r) {
                     const auto i_idx = i + r;
                     const float norm_x_i = norms_x[i_idx];
@@ -230,7 +230,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                 );
                 Eigen::Map<MatrixR> distances_matrix(tmp_distances_buf, batch_n_x, batch_n_y);
 
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
                 for (size_t r = 0; r < batch_n_x; ++r) {
                     const auto i_idx = i + r;
                     const float norm_x_i = norms_x[i_idx];
@@ -241,7 +241,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                     }
 
                     // TODO(@lkuffo, low): I feel this can be improved
-                    auto& candidates = thread_candidates[omp_get_thread_num()];
+                    auto& candidates = thread_candidates[0 /*omp disabled*/];
                     candidates.clear();
                     // Add previous top-k
                     for (size_t ki = 0; ki < k; ++ki) {
@@ -327,7 +327,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
 #if defined(__APPLE__)
                     // AMX (used with Apple Accelerate) benefits from a different strategy for
                     // parallelization
-#pragma omp parallel for num_threads(g_n_threads) schedule(static)
+// #pragma omp parallel for num_threads(g_n_threads) schedule(static)
                     for (size_t r = 0; r < batch_n_x; r += MINI_BATCH_SIZE) {
                         auto mini_batch_n_x = std::min(MINI_BATCH_SIZE, batch_n_x - r);
                         BlasMatrixMultiplication(
@@ -350,9 +350,9 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                 {
                     SKM_PROFILE_SCOPE("search/pdx");
 #if defined(__clang__)
-#pragma omp parallel for num_threads(g_n_threads) schedule(dynamic, 8)
+// #pragma omp parallel for num_threads(g_n_threads) schedule(dynamic, 8)
 #else
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
 #endif
                     for (size_t r = 0; r < batch_n_x; ++r) {
                         const auto i_idx = i + r;

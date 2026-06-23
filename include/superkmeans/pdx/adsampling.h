@@ -2,7 +2,7 @@
 
 #include "superkmeans/distance_computers/base_computers.h"
 #include "superkmeans/pdx/utils.h"
-#include <omp.h>
+// #include <omp.h>  // OpenMP disabled (serenedb patch)
 #include <random>
 
 #include <Eigen/Dense>
@@ -131,7 +131,7 @@ class ADSamplingPruner {
      * @param n Number of vectors
      */
     void FlipSign(const value_t* data, value_t* out, const size_t n) {
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
         for (size_t i = 0; i < n; ++i) {
             const size_t offset = i * num_dimensions;
             UtilsComputer<q>::FlipSign(
