@@ -1,6 +1,6 @@
 #include <cmath>
 #include <gtest/gtest.h>
-#include <omp.h>
+// #include <omp.h>
 #include <random>
 #include <vector>
 
@@ -47,7 +47,7 @@ std::string GetRotationMethod(size_t d) {
 
 class RotationTest : public ::testing::Test {
   protected:
-    void SetUp() override { omp_set_num_threads(omp_get_max_threads()); }
+    void SetUp() override {}
 };
 
 /**

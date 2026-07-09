@@ -2,10 +2,12 @@
 
 #include "superkmeans/distance_computers/base_computers.h"
 #include "superkmeans/pdx/utils.h"
-#include <omp.h>
+#include <algorithm>
+// #include <omp.h>
 #include <random>
+#include <stdexcept>
+#include <vector>
 
-#include <Eigen/Dense>
 #ifdef HAS_FFTW
 #include <fftw3.h>
 #endif
@@ -32,7 +34,6 @@ class ADSamplingPruner {
     using value_t = skmeans_value_t<q>;
     using KNNCandidate_t = KNNCandidate<q>;
     using VectorComparator_t = VectorComparator<q>;
-    using MatrixR = Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
   public:
     uint32_t num_dimensions;
@@ -58,30 +59,52 @@ class ADSamplingPruner {
         if (num_dimensions >= D_THRESHOLD_FOR_DCT_ROTATION) {
 #endif
             fftwf_init_threads();
-            matrix.resize(1, num_dimensions);
+            matrix.assign(num_dimensions, 0.0f);
             std::uniform_int_distribution<int> dist(0, 1);
             for (size_t i = 0; i < num_dimensions; ++i) {
-                matrix(i) = dist(gen) ? 1.0f : -1.0f;
+                matrix[i] = dist(gen) ? 1.0f : -1.0f;
             }
             flip_masks.resize(num_dimensions);
             for (size_t i = 0; i < num_dimensions; ++i) {
-                // Use matrix(i) which has the random +1/-1 values, not flip_masks[i] which is
+                // Use matrix[i] which has the random +1/-1 values, not flip_masks[i] which is
                 // uninitialized
-                flip_masks[i] = (matrix(i) < 0.0f ? 0x80000000u : 0u);
+                flip_masks[i] = (matrix[i] < 0.0f ? 0x80000000u : 0u);
             }
             matrix_created = true;
         }
 #endif
         if (!matrix_created) {
-            matrix.resize(num_dimensions, num_dimensions);
+            matrix.assign(static_cast<size_t>(num_dimensions) * num_dimensions, 0.0f);
             std::normal_distribution<float> dist(0.0f, 1.0f);
-            for (uint32_t i = 0; i < num_dimensions; ++i) {
-                for (uint32_t j = 0; j < num_dimensions; ++j) {
-                    matrix(i, j) = dist(gen);
-                }
+            for (size_t i = 0; i < matrix.size(); ++i) {
+                matrix[i] = dist(gen);
             }
-            const Eigen::HouseholderQR<MatrixR> qr(matrix);
-            matrix = qr.householderQ() * MatrixR::Identity(num_dimensions, num_dimensions);
+            // QR decomposition of an iid-Gaussian matrix yields a Haar-random
+            // orthogonal matrix (the rotation ADSampling needs); LAPACK writes
+            // Q in column-major order directly into `matrix`, which is fine as
+            // long as Rotate()/Unrotate() read it consistently (they do, via
+            // raw sgemm_ below) -- row/column-major interpretation of the
+            // buffer cancels out for an orthogonal matrix used both ways.
+            int dim = static_cast<int>(num_dimensions);
+            std::vector<float> tau(num_dimensions);
+            int lwork = -1;
+            float work_query = 0.0f;
+            int info = 0;
+            sgeqrf_(&dim, &dim, matrix.data(), &dim, tau.data(), &work_query, &lwork, &info);
+            lwork = static_cast<int>(work_query);
+            std::vector<float> work(static_cast<size_t>(std::max(lwork, 1)));
+            sgeqrf_(&dim, &dim, matrix.data(), &dim, tau.data(), work.data(), &lwork, &info);
+            if (info != 0) {
+                throw std::runtime_error("sgeqrf_ failed while building the rotation matrix");
+            }
+            lwork = -1;
+            sorgqr_(&dim, &dim, &dim, matrix.data(), &dim, tau.data(), &work_query, &lwork, &info);
+            lwork = static_cast<int>(work_query);
+            work.resize(static_cast<size_t>(std::max(lwork, 1)));
+            sorgqr_(&dim, &dim, &dim, matrix.data(), &dim, tau.data(), work.data(), &lwork, &info);
+            if (info != 0) {
+                throw std::runtime_error("sorgqr_ failed while building the rotation matrix");
+            }
         }
     }
 
@@ -131,7 +154,7 @@ class ADSamplingPruner {
      * @param n Number of vectors
      */
     void FlipSign(const value_t* data, value_t* out, const size_t n) {
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
         for (size_t i = 0; i < n; ++i) {
             const size_t offset = i * num_dimensions;
             UtilsComputer<q>::FlipSign(
@@ -158,7 +181,6 @@ class ADSamplingPruner {
         float* SKM_RESTRICT out_buffer,
         const uint32_t n
     ) {
-        Eigen::Map<MatrixR> out(out_buffer, n, num_dimensions);
 #ifdef HAS_FFTW
 #ifdef __AVX2__
         // x86 machines don't behave well with FFTW with non-power-of-2 dimensions
@@ -177,14 +199,19 @@ class ADSamplingPruner {
             fftwf_plan plan;
             fftwf_plan_with_nthreads(static_cast<int>(g_n_threads));
             plan = fftwf_plan_many_r2r(
-                1, &n0, howmany, out.data(), NULL, 1, n0, out.data(), NULL, 1, n0, kind, flag
+                1, &n0, howmany, out_buffer, NULL, 1, n0, out_buffer, NULL, 1, n0, kind, flag
             );
             fftwf_execute(plan);
             fftwf_destroy_plan(plan);
             const float s0 = std::sqrt(1.0f / (4.0f * num_dimensions));
             const float s = std::sqrt(1.0f / (2.0f * num_dimensions));
-            out.col(0) *= s0;
-            out.rightCols(num_dimensions - 1) *= s;
+            for (uint32_t r = 0; r < n; ++r) {
+                float* row = out_buffer + static_cast<size_t>(r) * num_dimensions;
+                row[0] *= s0;
+                for (uint32_t j = 1; j < num_dimensions; ++j) {
+                    row[j] *= s;
+                }
+            }
             return;
         }
 #endif
@@ -225,7 +252,6 @@ class ADSamplingPruner {
         float* SKM_RESTRICT out_buffer,
         const uint32_t n
     ) {
-        Eigen::Map<MatrixR> out(out_buffer, n, num_dimensions);
 #ifdef HAS_FFTW
 #ifdef __AVX2__
         // x86 machines don't behave well with FFTW with non-power-of-2 dimensions
@@ -241,8 +267,13 @@ class ADSamplingPruner {
             // Undo scaling (inverse of forward scaling)
             const float inv_s0 = std::sqrt(4.0f * num_dimensions);
             const float inv_s = std::sqrt(2.0f * num_dimensions);
-            out.col(0) *= inv_s0;
-            out.rightCols(num_dimensions - 1) *= inv_s;
+            for (uint32_t r = 0; r < n; ++r) {
+                float* row = out_buffer + static_cast<size_t>(r) * num_dimensions;
+                row[0] *= inv_s0;
+                for (uint32_t j = 1; j < num_dimensions; ++j) {
+                    row[j] *= inv_s;
+                }
+            }
 
             // Apply inverse DCT (DCT-III = FFTW_REDFT01)
             fftwf_init_threads();
@@ -257,13 +288,16 @@ class ADSamplingPruner {
             fftwf_plan plan;
             fftwf_plan_with_nthreads(static_cast<int>(g_n_threads));
             plan = fftwf_plan_many_r2r(
-                1, &n0, howmany, out.data(), NULL, 1, n0, out.data(), NULL, 1, n0, kind, flag
+                1, &n0, howmany, out_buffer, NULL, 1, n0, out_buffer, NULL, 1, n0, kind, flag
             );
             fftwf_execute(plan);
             fftwf_destroy_plan(plan);
 
             // FFTW's DCT-III needs normalization by 1/(2*n)
-            out *= (1.0f / (2.0f * num_dimensions));
+            const float norm = 1.0f / (2.0f * num_dimensions);
+            for (size_t i = 0; i < static_cast<size_t>(n) * num_dimensions; ++i) {
+                out_buffer[i] *= norm;
+            }
 
             // Undo FlipSign (FlipSign is its own inverse)
             FlipSign(out_buffer, out_buffer, n);
@@ -300,7 +334,7 @@ class ADSamplingPruner {
 
   private:
     float epsilon0 = 1.5f;            // Pruning aggressiveness parameter
-    MatrixR matrix;                   // Rotation matrix (or sign vector for DCT)
+    std::vector<float> matrix;        // Rotation matrix (or sign vector for DCT)
     std::vector<uint32_t> flip_masks; // Sign flip masks for DCT-based rotation
 
     /**

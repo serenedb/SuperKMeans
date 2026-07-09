@@ -44,17 +44,17 @@ set(_SKMEANS_COMPILE_DEFS "")
 set(_SKMEANS_INCLUDE_DIRS "")
 
 # ── OpenMP ──
-find_package(OpenMP QUIET)
-if(NOT OpenMP_CXX_FOUND)
-    if(APPLE)
-        message(FATAL_ERROR
-            "OpenMP not found. On macOS, install it with: brew install libomp\n"
-            "Then re-run CMake.")
-    else()
-        message(FATAL_ERROR "OpenMP not found.")
-    endif()
-endif()
-list(APPEND _SKMEANS_LINK_LIBS OpenMP::OpenMP_CXX)
+# find_package(OpenMP QUIET)
+# if(NOT OpenMP_CXX_FOUND)
+#     if(APPLE)
+#         message(FATAL_ERROR
+#             "OpenMP not found. On macOS, install it with: brew install libomp\n"
+#             "Then re-run CMake.")
+#     else()
+#         message(FATAL_ERROR "OpenMP not found.")
+#     endif()
+# endif()
+# list(APPEND _SKMEANS_LINK_LIBS OpenMP::OpenMP_CXX)
 
 # ── BLAS / MKL ──
 list(PREPEND CMAKE_PREFIX_PATH /usr/local)
@@ -98,6 +98,15 @@ else()
         list(APPEND _SKMEANS_LINK_LIBS ${BLAS_LIBRARIES})
     endif()
 
+    # MKL's lp64 interface already exports Netlib-compatible sgeqrf_/sorgqr_
+    # symbols under MKL::MKL, so LAPACK is only needed on the non-MKL path.
+    find_package(LAPACK QUIET)
+    if(LAPACK_FOUND)
+        message(STATUS "LAPACK library found: ${LAPACK_LIBRARIES}")
+        list(APPEND _SKMEANS_LINK_LIBS ${LAPACK_LIBRARIES})
+    else()
+        message(FATAL_ERROR "LAPACK not found (required for the rotation-matrix QR step).")
+    endif()
 endif()
 
 # ── FFTW (optional) ──
@@ -130,24 +139,6 @@ add_library(superkmeans::superkmeans ALIAS superkmeans)
 # Suppress warnings from our headers when used as a dependency
 if(NOT PROJECT_IS_TOP_LEVEL)
     set(_SKMEANS_SYSTEM SYSTEM)
-endif()
-
-# ── Eigen ──
-# Use consumer-provided or system Eigen when available to avoid leaking our
-# bundled headers into the consumer's include path. Fall back to bundled
-# extern/Eigen only when nothing else is available.
-if(TARGET Eigen3::Eigen)
-    message(STATUS "Eigen: using existing Eigen3::Eigen target")
-    list(APPEND _SKMEANS_LINK_LIBS Eigen3::Eigen)
-else()
-    find_package(Eigen3 QUIET)
-    if(Eigen3_FOUND)
-        message(STATUS "Eigen: using system Eigen3 (${Eigen3_VERSION})")
-        list(APPEND _SKMEANS_LINK_LIBS Eigen3::Eigen)
-    else()
-        message(STATUS "Eigen: using bundled extern/Eigen")
-        list(APPEND _SKMEANS_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/extern/Eigen)
-    endif()
 endif()
 
 target_include_directories(superkmeans ${_SKMEANS_SYSTEM} INTERFACE

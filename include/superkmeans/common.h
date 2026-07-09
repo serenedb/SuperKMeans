@@ -20,6 +20,20 @@ int sgemm_(
     float* c,
     int* ldc
 );
+
+int sgeqrf_(int* m, int* n, float* a, int* lda, float* tau, float* work, int* lwork, int* info);
+
+int sorgqr_(
+    int* m,
+    int* n,
+    int* k,
+    float* a,
+    int* lda,
+    const float* tau,
+    float* work,
+    int* lwork,
+    int* info
+);
 }
 
 #define SKMEANS_ENSURE_POSITIVE(x)                                                                 \

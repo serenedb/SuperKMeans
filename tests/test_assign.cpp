@@ -1,6 +1,6 @@
 #include <cmath>
 #include <gtest/gtest.h>
-#include <omp.h>
+// #include <omp.h>
 #include <unordered_set>
 #include <vector>
 
@@ -11,7 +11,7 @@
 
 class AssignTest : public ::testing::Test {
   protected:
-    void SetUp() override { omp_set_num_threads(omp_get_max_threads()); }
+    void SetUp() override {}
 };
 
 /**

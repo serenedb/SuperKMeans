@@ -8,7 +8,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
-#include <omp.h>
+// #include <omp.h>
 #include <tuple>
 #include <vector>
 
@@ -61,7 +61,7 @@ const std::map<std::pair<size_t, size_t>, float> GROUND_TRUTH = {
 
 class WCSSTest : public ::testing::TestWithParam<std::tuple<size_t, size_t>> {
   protected:
-    void SetUp() override { omp_set_num_threads(1); }
+    void SetUp() override {}
 
     static constexpr size_t N_SAMPLES = 10000;
     static constexpr size_t MAX_D = 768;

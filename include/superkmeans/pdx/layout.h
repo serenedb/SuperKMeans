@@ -3,7 +3,7 @@
 #include "superkmeans/common.h"
 #include "superkmeans/pdx/pdx_ivf.h"
 #include "superkmeans/pdx/pdxearch.h"
-#include <Eigen/Dense>
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <memory>
@@ -140,6 +140,35 @@ class PDXLayout {
     }
 
     /**
+     * @brief Cache-blocked transpose: out(out_rows x out_cols) = in(out_cols x out_rows)^T,
+     * both row-major. `in`'s rows are `out_rows`-wide slices starting `in_ld` apart (in_ld may
+     * exceed out_rows, e.g. when transposing only the leading columns of a wider row).
+     *
+     * Tiling keeps both the strided read side and the strided write side within a small
+     * working set, instead of sweeping the full `in_ld` (or `out_cols`) stride on every step.
+     */
+    static void TransposeBlocked(
+        const skmeans_value_t<q>* SKM_RESTRICT in,
+        skmeans_value_t<q>* SKM_RESTRICT out,
+        const size_t out_rows,
+        const size_t out_cols,
+        const size_t in_ld
+    ) {
+        constexpr size_t kTile = 64;
+        for (size_t rb = 0; rb < out_rows; rb += kTile) {
+            const size_t r_end = std::min(rb + kTile, out_rows);
+            for (size_t cb = 0; cb < out_cols; cb += kTile) {
+                const size_t c_end = std::min(cb + kTile, out_cols);
+                for (size_t r = rb; r < r_end; ++r) {
+                    for (size_t c = cb; c < c_end; ++c) {
+                        out[r * out_cols + c] = in[c * in_ld + r];
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * @brief Transform RowMajor matrix to the PDX layout.
      *
      * @tparam q Determines scalar_t
@@ -167,34 +196,32 @@ class PDXLayout {
         const size_t full_chunks = n / CHUNK_SIZE;
         const size_t n_remaining = n % CHUNK_SIZE;
 
-        // TODO(@lkuffo, med): Remove dependency on Eigen
+        // `in` is `chunk_p` viewed row-major as (rows x d): in(r, c) == chunk_p[r * d + c].
+        // Each output view below is row-major too, just written out with plain index math
+        // instead of an Eigen expression.
         for (size_t i = 0; i < full_chunks; ++i) {
             auto chunk_offset = (i * CHUNK_SIZE) * d; // Chunk offset is the same in both layouts
             const scalar_t* SKM_RESTRICT chunk_p = in_vectors + chunk_offset;
             scalar_t* SKM_RESTRICT out_chunk_p = out_pdx_vectors + chunk_offset;
+            constexpr size_t rows = CHUNK_SIZE;
             if constexpr (FULLY_TRANSPOSED) {
-                Eigen::Map<
-                    const Eigen::Matrix<scalar_t, CHUNK_SIZE, Eigen::Dynamic, Eigen::RowMajor>>
-                    in(chunk_p, CHUNK_SIZE, d);
-                Eigen::Map<Eigen::Matrix<scalar_t, Eigen::Dynamic, CHUNK_SIZE, Eigen::RowMajor>>
-                    out(out_chunk_p, d, CHUNK_SIZE);
-                out.noalias() = in.transpose();
+                // out(d x rows) = in(rows x d)^T
+                TransposeBlocked(chunk_p, out_chunk_p, d, rows, d);
             } else {
-                // Vertical Block
-                Eigen::Map<
-                    const Eigen::Matrix<scalar_t, CHUNK_SIZE, Eigen::Dynamic, Eigen::RowMajor>>
-                    in(chunk_p, CHUNK_SIZE, d);
-                Eigen::Map<Eigen::Matrix<scalar_t, Eigen::Dynamic, CHUNK_SIZE, Eigen::RowMajor>>
-                    out(out_chunk_p, vertical_d, CHUNK_SIZE);
-                out.noalias() = in.leftCols(vertical_d).transpose();
-                out_chunk_p += CHUNK_SIZE * vertical_d;
+                // Vertical Block: out(vertical_d x rows) = in.leftCols(vertical_d)^T
+                TransposeBlocked(chunk_p, out_chunk_p, vertical_d, rows, d);
+                out_chunk_p += rows * vertical_d;
 
-                // Horizontal Blocks
+                // Horizontal Blocks: contiguous row-slices, no transpose
                 for (size_t j = 0; j < horizontal_d; j += H_DIM_SIZE) {
-                    Eigen::Map<Eigen::Matrix<scalar_t, CHUNK_SIZE, H_DIM_SIZE, Eigen::RowMajor>>
-                        out_h(out_chunk_p, CHUNK_SIZE, H_DIM_SIZE);
-                    out_h.noalias() = in.block(0, vertical_d + j, CHUNK_SIZE, H_DIM_SIZE);
-                    out_chunk_p += CHUNK_SIZE * H_DIM_SIZE;
+                    for (size_t r = 0; r < rows; ++r) {
+                        std::copy_n(
+                            chunk_p + r * d + vertical_d + j,
+                            H_DIM_SIZE,
+                            out_chunk_p + r * H_DIM_SIZE
+                        );
+                    }
+                    out_chunk_p += rows * H_DIM_SIZE;
                 }
             }
         }
@@ -203,29 +230,24 @@ class PDXLayout {
                 (full_chunks * CHUNK_SIZE) * d; // Chunk offset is the same in both layouts
             const scalar_t* SKM_RESTRICT chunk_p = in_vectors + chunk_offset;
             scalar_t* SKM_RESTRICT out_chunk_p = out_pdx_vectors + chunk_offset;
+            const size_t rows = n_remaining;
             if constexpr (FULLY_TRANSPOSED) {
-                Eigen::Map<
-                    const Eigen::Matrix<scalar_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>
-                    in(chunk_p, n_remaining, d);
-                Eigen::Map<Eigen::Matrix<scalar_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>
-                    out(out_chunk_p, d, n_remaining);
-                out.noalias() = in.transpose();
+                TransposeBlocked(chunk_p, out_chunk_p, d, rows, d);
             } else {
                 // Vertical Block
-                Eigen::Map<
-                    const Eigen::Matrix<scalar_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>
-                    in(chunk_p, n_remaining, d);
-                Eigen::Map<Eigen::Matrix<scalar_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>
-                    out(out_chunk_p, vertical_d, n_remaining);
-                out.noalias() = in.leftCols(vertical_d).transpose();
-                out_chunk_p += n_remaining * vertical_d;
+                TransposeBlocked(chunk_p, out_chunk_p, vertical_d, rows, d);
+                out_chunk_p += rows * vertical_d;
 
                 // Horizontal Blocks
                 for (size_t j = 0; j < horizontal_d; j += H_DIM_SIZE) {
-                    Eigen::Map<Eigen::Matrix<scalar_t, Eigen::Dynamic, H_DIM_SIZE, Eigen::RowMajor>>
-                        out_h(out_chunk_p, n_remaining, H_DIM_SIZE);
-                    out_h.noalias() = in.block(0, vertical_d + j, n_remaining, H_DIM_SIZE);
-                    out_chunk_p += n_remaining * H_DIM_SIZE;
+                    for (size_t r = 0; r < rows; ++r) {
+                        std::copy_n(
+                            chunk_p + r * d + vertical_d + j,
+                            H_DIM_SIZE,
+                            out_chunk_p + r * H_DIM_SIZE
+                        );
+                    }
+                    out_chunk_p += rows * H_DIM_SIZE;
                 }
             }
         }

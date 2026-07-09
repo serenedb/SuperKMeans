@@ -1,9 +1,9 @@
 #pragma once
 
-#include <Eigen/Dense>
 #include <algorithm>
+#include <cstring>
 #include <iomanip>
-#include <omp.h>
+// #include <omp.h>
 #include <random>
 
 #include "superkmeans/common.h"
@@ -108,8 +108,6 @@ class SuperKMeans {
     using pruner_t = ADSamplingPruner<q>;
     using layout_t = PDXLayout<q, alpha>;
     using distance_t = skmeans_distance_t<q>;
-    using MatrixR = Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-    using VectorR = Eigen::VectorXf;
     using batch_computer = BatchComputer<alpha, q>;
 
   public:
@@ -129,7 +127,7 @@ class SuperKMeans {
         if (config.sampling_fraction > 1.0) {
             throw std::invalid_argument("sampling_fraction must be <= 1.0");
         }
-        n_threads = (config.n_threads == 0) ? omp_get_max_threads() : config.n_threads;
+        n_threads = (config.n_threads == 0) ? 1 : config.n_threads;
         g_n_threads = n_threads;
         pruner = std::make_unique<pruner_t>(dimensionality, PRUNER_INITIAL_THRESHOLD, config.seed);
 
@@ -357,13 +355,8 @@ class SuperKMeans {
         std::vector<vector_value_t> centroid_norms_local(n_centroids);
         std::vector<distance_t> result_distances(n_vectors);
 
-        Eigen::Map<const MatrixR> vectors_mat(vectors, n_vectors, d);
-        Eigen::Map<VectorR> v_norms(vector_norms.data(), n_vectors);
-        v_norms.noalias() = vectors_mat.rowwise().squaredNorm();
-
-        Eigen::Map<const MatrixR> centroids_mat(centroids, n_centroids, d);
-        Eigen::Map<VectorR> c_norms(centroid_norms_local.data(), n_centroids);
-        c_norms.noalias() = centroids_mat.rowwise().squaredNorm();
+        GetL2NormsRowMajor(vectors, n_vectors, vector_norms.data());
+        GetL2NormsRowMajor(centroids, n_centroids, centroid_norms_local.data());
 
         batch_computer::FindNearestNeighbor(
             vectors,
@@ -732,10 +725,10 @@ class SuperKMeans {
         const size_t n_clusters
     ) {
         SKM_PROFILE_SCOPE("update_centroids");
-#pragma omp parallel if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel if (n_threads > 1) num_threads(n_threads)
         {
             uint32_t nt = n_threads;
-            uint32_t rank = omp_get_thread_num();
+            uint32_t rank = 0;
             // This thread is taking care of centroids c0:c1
             size_t c0 = (n_clusters * rank) / nt;
             size_t c1 = (n_clusters * (rank + 1)) / nt;
@@ -937,7 +930,7 @@ class SuperKMeans {
         SKM_PROFILE_SCOPE("consolidate");
         {
             SKM_PROFILE_SCOPE("consolidate/splitting");
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
             for (size_t i = 0; i < n_clusters; ++i) {
                 auto horizontal_centroids_p = horizontal_centroids.get() + i * d;
                 if (cluster_sizes[i] == 0) {
@@ -987,12 +980,19 @@ class SuperKMeans {
      */
     void ComputeShift(const size_t n_clusters) {
         SKM_PROFILE_SCOPE("shift");
-        Eigen::Map<const MatrixR> new_mat(horizontal_centroids.get(), n_clusters, d);
-        Eigen::Map<const MatrixR> prev_mat(prev_centroids.get(), n_clusters, d);
+        const centroid_value_t* new_centroids = horizontal_centroids.get();
+        const centroid_value_t* old_centroids = prev_centroids.get();
         float total_shift = 0.0f;
-#pragma omp parallel for reduction(+ : total_shift) if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for reduction(+ : total_shift) if (n_threads > 1) num_threads(n_threads)
         for (size_t i = 0; i < n_clusters; ++i) {
-            total_shift += (new_mat.row(i) - prev_mat.row(i)).squaredNorm();
+            const centroid_value_t* new_row = new_centroids + i * d;
+            const centroid_value_t* old_row = old_centroids + i * d;
+            float row_shift = 0.0f;
+            for (size_t j = 0; j < d; ++j) {
+                const float diff = static_cast<float>(new_row[j]) - static_cast<float>(old_row[j]);
+                row_shift += diff * diff;
+            }
+            total_shift += row_shift;
         }
         shift = total_shift;
     }
@@ -1151,9 +1151,14 @@ class SuperKMeans {
         const size_t partial_d
     ) {
         SKM_PROFILE_SCOPE("norms_calc");
-        Eigen::Map<const MatrixR> e_data(data, n, d);
-        Eigen::Map<VectorR> e_norms(out_norm, n);
-        e_norms.noalias() = e_data.leftCols(partial_d).rowwise().squaredNorm();
+        for (size_t i = 0; i < n; ++i) {
+            const vector_value_t* row = data + i * d;
+            vector_value_t sum = 0;
+            for (size_t j = 0; j < partial_d; ++j) {
+                sum += row[j] * row[j];
+            }
+            out_norm[i] = sum;
+        }
     }
 
     /**
@@ -1165,9 +1170,14 @@ class SuperKMeans {
         vector_value_t* SKM_RESTRICT out_norm
     ) {
         SKM_PROFILE_SCOPE("norms_calc");
-        Eigen::Map<const MatrixR> e_data(data, n, d);
-        Eigen::Map<VectorR> e_norms(out_norm, n);
-        e_norms.noalias() = e_data.rowwise().squaredNorm();
+        for (size_t i = 0; i < n; ++i) {
+            const vector_value_t* row = data + i * d;
+            vector_value_t sum = 0;
+            for (size_t j = 0; j < d; ++j) {
+                sum += row[j] * row[j];
+            }
+            out_norm[i] = sum;
+        }
     }
 
     /**
@@ -1204,11 +1214,11 @@ class SuperKMeans {
      * centroids in PRUNING
      */
     void CentroidsToAuxiliaryHorizontal(const size_t n_clusters) {
-        Eigen::Map<MatrixR> hor_centroids(horizontal_centroids.get(), n_clusters, d);
-        Eigen::Map<MatrixR> out_aux_centroids(
-            partial_horizontal_centroids.get(), n_clusters, vertical_d
-        );
-        out_aux_centroids.noalias() = hor_centroids.leftCols(vertical_d);
+        const centroid_value_t* hor_centroids = horizontal_centroids.get();
+        centroid_value_t* out_aux_centroids = partial_horizontal_centroids.get();
+        for (size_t i = 0; i < n_clusters; ++i) {
+            std::copy_n(hor_centroids + i * d, vertical_d, out_aux_centroids + i * vertical_d);
+        }
     }
 
     /**
@@ -1356,7 +1366,7 @@ class SuperKMeans {
      */
     void PostprocessCentroids(const size_t n_clusters) {
         auto horizontal_centroids_p = horizontal_centroids.get();
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
         for (size_t i = 0; i < n_clusters; ++i) {
             auto horizontal_centroids_p_i = horizontal_centroids_p + i * d;
             float sum = 0.0f;
@@ -1408,7 +1418,7 @@ class SuperKMeans {
             if (rotate) {
                 samples_tmp.reserve(n_samples * d);
                 // Need intermediate buffer: sample first, then rotate
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
                 for (size_t i = 0; i < n_samples; ++i) {
                     memcpy(
                         static_cast<void*>(samples_tmp.data() + i * d),
@@ -1419,7 +1429,7 @@ class SuperKMeans {
                 src_data = samples_tmp.data();
             } else {
                 // No rotation: copy directly into output buffer
-#pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
+// #pragma omp parallel for if (n_threads > 1) num_threads(n_threads)
                 for (size_t i = 0; i < n_samples; ++i) {
                     memcpy(
                         static_cast<void*>(out + i * d),

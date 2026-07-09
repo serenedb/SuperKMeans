@@ -2,13 +2,12 @@
 
 #include <cstdint>
 #include <cstdio>
-#include <omp.h>
+// #include <omp.h>
 
 #include "superkmeans/common.h"
 #include "superkmeans/distance_computers/base_computers.h"
 #include "superkmeans/pdx/layout.h"
 #include "superkmeans/profiler.h"
-#include <Eigen/Dense>
 
 namespace skmeans {
 
@@ -26,8 +25,6 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
     using norms_t = skmeans_value_t<Quantization::f32>;
     using knn_candidate_t = KNNCandidate<Quantization::f32>;
     using layout_t = PDXLayout<Quantization::f32, DistanceFunction::l2>;
-    using MatrixR = Eigen::Matrix<distance_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-    using MatrixC = Eigen::Matrix<distance_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
 
   private:
     /**
@@ -131,7 +128,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
 #if defined(__APPLE__)
                 // AMX (used with Apple Accelerate) benefits from a different strategy for
                 // parallelization
-#pragma omp parallel for num_threads(g_n_threads) schedule(static)
+// #pragma omp parallel for num_threads(g_n_threads) schedule(static)
                 for (size_t r = 0; r < batch_n_x; r += MINI_BATCH_SIZE) {
                     auto mini_batch_n_x = std::min(MINI_BATCH_SIZE, batch_n_x - r);
                     BlasMatrixMultiplication(
@@ -149,18 +146,23 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                     batch_x_p, batch_y_p, batch_n_x, batch_n_y, d, 0, tmp_distances_buf
                 );
 #endif
-                Eigen::Map<MatrixR> distances_matrix(tmp_distances_buf, batch_n_x, batch_n_y);
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
                 for (size_t r = 0; r < batch_n_x; ++r) {
                     const auto i_idx = i + r;
                     const float norm_x_i = norms_x[i_idx];
-                    float* row_p = distances_matrix.data() + r * batch_n_y;
+                    float* row_p = tmp_distances_buf + r * batch_n_y;
                     SKM_VECTORIZE_LOOP
                     for (size_t c = 0; c < batch_n_y; ++c) {
                         row_p[c] = -2.0f * row_p[c] + norm_x_i + norms_y[j + c];
                     }
-                    uint32_t knn_idx;
-                    auto batch_top_1 = distances_matrix.row(r).minCoeff(&knn_idx);
+                    uint32_t knn_idx = 0;
+                    float batch_top_1 = row_p[0];
+                    for (size_t c = 1; c < batch_n_y; ++c) {
+                        if (row_p[c] < batch_top_1) {
+                            batch_top_1 = row_p[c];
+                            knn_idx = static_cast<uint32_t>(c);
+                        }
+                    }
                     if (batch_top_1 < out_distances[i_idx]) {
                         out_distances[i_idx] = std::max(0.0f, batch_top_1);
                         out_knn[i_idx] = j + knn_idx;
@@ -228,20 +230,19 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                 BlasMatrixMultiplication(
                     batch_x_p, batch_y_p, batch_n_x, batch_n_y, d, 0, tmp_distances_buf
                 );
-                Eigen::Map<MatrixR> distances_matrix(tmp_distances_buf, batch_n_x, batch_n_y);
 
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
                 for (size_t r = 0; r < batch_n_x; ++r) {
                     const auto i_idx = i + r;
                     const float norm_x_i = norms_x[i_idx];
-                    float* row_p = distances_matrix.data() + r * batch_n_y;
+                    float* row_p = tmp_distances_buf + r * batch_n_y;
                     SKM_VECTORIZE_LOOP
                     for (size_t c = 0; c < batch_n_y; ++c) {
                         row_p[c] = -2.0f * row_p[c] + norm_x_i + norms_y[j + c];
                     }
 
                     // TODO(@lkuffo, low): I feel this can be improved
-                    auto& candidates = thread_candidates[omp_get_thread_num()];
+                    auto& candidates = thread_candidates[0];
                     candidates.clear();
                     // Add previous top-k
                     for (size_t ki = 0; ki < k; ++ki) {
@@ -327,7 +328,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
 #if defined(__APPLE__)
                     // AMX (used with Apple Accelerate) benefits from a different strategy for
                     // parallelization
-#pragma omp parallel for num_threads(g_n_threads) schedule(static)
+// #pragma omp parallel for num_threads(g_n_threads) schedule(static)
                     for (size_t r = 0; r < batch_n_x; r += MINI_BATCH_SIZE) {
                         auto mini_batch_n_x = std::min(MINI_BATCH_SIZE, batch_n_x - r);
                         BlasMatrixMultiplication(
@@ -346,20 +347,19 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                     );
 #endif
                 }
-                Eigen::Map<MatrixR> distances_matrix(tmp_distances_buf, batch_n_x, batch_n_y);
                 {
                     SKM_PROFILE_SCOPE("search/pdx");
 #if defined(__clang__)
-#pragma omp parallel for num_threads(g_n_threads) schedule(dynamic, 8)
+// #pragma omp parallel for num_threads(g_n_threads) schedule(dynamic, 8)
 #else
-#pragma omp parallel for num_threads(g_n_threads)
+// #pragma omp parallel for num_threads(g_n_threads)
 #endif
                     for (size_t r = 0; r < batch_n_x; ++r) {
                         const auto i_idx = i + r;
 
                         // Norms: convert dot products to squared L2 distances
                         const float norm_x_i = norms_x[i_idx];
-                        float* row_p = distances_matrix.data() + r * batch_n_y;
+                        float* row_p = tmp_distances_buf + r * batch_n_y;
                         SKM_VECTORIZE_LOOP
                         for (size_t c = 0; c < batch_n_y; ++c) {
                             row_p[c] = -2.0f * row_p[c] + norm_x_i + norms_y[j + c];
@@ -380,7 +380,7 @@ class BatchComputer<DistanceFunction::l2, Quantization::f32> {
                         }
 
                         knn_candidate_t assignment;
-                        auto partial_distances_p = distances_matrix.data() + r * batch_n_y;
+                        auto partial_distances_p = tmp_distances_buf + r * batch_n_y;
                         size_t local_not_pruned = 0;
                         assignment =
                             pdx_centroids.searcher

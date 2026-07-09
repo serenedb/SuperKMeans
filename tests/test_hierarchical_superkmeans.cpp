@@ -4,7 +4,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <map>
-#include <omp.h>
+// #include <omp.h>
 #include <random>
 #include <tuple>
 #include <unordered_set>
@@ -16,7 +16,7 @@
 
 class HierarchicalSuperKMeansTest : public ::testing::Test {
   protected:
-    void SetUp() override { omp_set_num_threads(omp_get_max_threads()); }
+    void SetUp() override {}
 };
 
 TEST_F(HierarchicalSuperKMeansTest, ConfigSynchronizationWithParent) {
@@ -672,7 +672,7 @@ const std::map<std::pair<size_t, size_t>, float> HIERARCHICAL_GROUND_TRUTH = {
 
 class HierarchicalWCSSTest : public ::testing::TestWithParam<std::tuple<size_t, size_t>> {
   protected:
-    void SetUp() override { omp_set_num_threads(1); }
+    void SetUp() override {}
 
     static constexpr size_t N_SAMPLES = 10000;
     static constexpr size_t MAX_D = 768;

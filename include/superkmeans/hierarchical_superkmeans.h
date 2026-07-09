@@ -30,8 +30,6 @@ class HierarchicalSuperKMeans : public SuperKMeans<q, alpha> {
     using typename SuperKMeans<q, alpha>::centroid_value_t;
     using typename SuperKMeans<q, alpha>::vector_value_t;
     using typename SuperKMeans<q, alpha>::distance_t;
-    using typename SuperKMeans<q, alpha>::MatrixR;
-    using typename SuperKMeans<q, alpha>::VectorR;
     using typename SuperKMeans<q, alpha>::pruner_t;
     using typename SuperKMeans<q, alpha>::layout_t;
     using typename SuperKMeans<q, alpha>::batch_computer;
@@ -690,7 +688,7 @@ class HierarchicalSuperKMeans : public SuperKMeans<q, alpha> {
         const size_t* SKM_RESTRICT mesocluster_indices
     ) {
         SKM_PROFILE_SCOPE("compact_mesocluster");
-#pragma omp parallel for if (this->n_threads > 1) num_threads(this->n_threads)
+// #pragma omp parallel for if (this->n_threads > 1) num_threads(this->n_threads)
         for (size_t j = 0; j < mesocluster_size; ++j) {
             size_t i = mesocluster_indices[j];
             this->data_norms[j] = immutable_data_norms[i];
