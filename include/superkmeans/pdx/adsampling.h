@@ -74,6 +74,13 @@ class ADSamplingPruner {
         }
 #endif
         if (!matrix_created) {
+            // Matrix-based (LAPACK QR) rotation disabled in this fork: SereneDB always
+            // calls SuperKMeans with data_already_rotated=true, so RotateOrCopy's
+            // `rotate` argument is always false and Rotate()/Unrotate() (the only
+            // readers of `matrix`) are never invoked -- this was a pure-waste O(d^3)
+            // QR factorization on every pruner construction. Rotate()/Unrotate() throw
+            // if this path is ever reached.
+#if 0
             matrix.assign(static_cast<size_t>(num_dimensions) * num_dimensions, 0.0f);
             std::normal_distribution<float> dist(0.0f, 1.0f);
             for (size_t i = 0; i < matrix.size(); ++i) {
@@ -105,6 +112,7 @@ class ADSamplingPruner {
             if (info != 0) {
                 throw std::runtime_error("sorgqr_ failed while building the rotation matrix");
             }
+#endif
         }
     }
 
@@ -215,6 +223,13 @@ class ADSamplingPruner {
             return;
         }
 #endif
+        if (matrix.empty()) {
+            throw std::runtime_error(
+                "ADSamplingPruner::Rotate: matrix-based rotation is disabled in this "
+                "fork (LAPACK QR build commented out) -- only data_already_rotated=true "
+                "usage is supported"
+            );
+        }
         const char trans_a = 'T';
         const char trans_b = 'N';
         int m = static_cast<int>(num_dimensions);
@@ -304,6 +319,13 @@ class ADSamplingPruner {
             return;
         }
 #endif
+        if (matrix.empty()) {
+            throw std::runtime_error(
+                "ADSamplingPruner::Unrotate: matrix-based rotation is disabled in this "
+                "fork (LAPACK QR build commented out) -- only data_already_rotated=true "
+                "usage is supported"
+            );
+        }
         // For orthonormal matrix: Q^{-1} = Q^T, and Rotate does v * Q^T, so Unrotate does v * Q
         const char trans_a = 'N';
         const char trans_b = 'N';

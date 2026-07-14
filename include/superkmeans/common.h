@@ -21,19 +21,22 @@ int sgemm_(
     int* ldc
 );
 
-int sgeqrf_(int* m, int* n, float* a, int* lda, float* tau, float* work, int* lwork, int* info);
-
-int sorgqr_(
-    int* m,
-    int* n,
-    int* k,
-    float* a,
-    int* lda,
-    const float* tau,
-    float* work,
-    int* lwork,
-    int* info
-);
+// LAPACK, unused in this fork -- ADSamplingPruner's matrix-based rotation
+// (the only caller) is disabled since SereneDB never needs real rotation
+// (see adsampling.h). Left commented rather than removed.
+// int sgeqrf_(int* m, int* n, float* a, int* lda, float* tau, float* work, int* lwork, int* info);
+//
+// int sorgqr_(
+//     int* m,
+//     int* n,
+//     int* k,
+//     float* a,
+//     int* lda,
+//     const float* tau,
+//     float* work,
+//     int* lwork,
+//     int* info
+// );
 }
 
 #define SKMEANS_ENSURE_POSITIVE(x)                                                                 \
